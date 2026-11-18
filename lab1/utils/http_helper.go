@@ -1,31 +1,37 @@
 package utils
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"log"
 	"net"
+	"net/http"
 )
 
-// HTTP Response helper functions
+// SendHTTPResponse writes an HTTP response with a text body.
 func SendHTTPResponse(conn net.Conn, statusCode int, statusText string, body string, contentType string) {
+	sendResponse(conn, statusCode, statusText, []byte(body), contentType)
+}
+
+func sendResponse(conn net.Conn, statusCode int, statusText string, body []byte, contentType string) {
 	if contentType == "" {
 		contentType = "text/plain"
 	}
 
-	bodyBytes := []byte(body)
-	contentLength := len(bodyBytes)
-
-	header := fmt.Sprintf(
-		"HTTP/1.1 %d %s\r\n"+
-			"Content-Type: %s\r\n"+
-			"Content-Length: %d\r\n"+
-			"Connection: close\r\n"+
-			"\r\n",
-		statusCode, statusText, contentType, contentLength,
-	)
-
-	conn.Write([]byte(header))
-	if contentLength > 0 {
-		conn.Write(bodyBytes)
+	response := &http.Response{
+		StatusCode:    statusCode,
+		Status:        fmt.Sprintf("%d %s", statusCode, statusText),
+		ProtoMajor:    1,
+		ProtoMinor:    1,
+		Header:        make(http.Header),
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+		Close:         true,
+	}
+	response.Header.Set("Content-Type", contentType)
+	if err := response.Write(conn); err != nil {
+		log.Printf("Failed to write HTTP response: %v", err)
 	}
 }
 
@@ -34,21 +40,12 @@ func Send200OK(conn net.Conn, body string, contentType string) {
 	SendHTTPResponse(conn, 200, "OK", body, contentType)
 }
 
-// 200 OK with binary body
+// Send200OKBytes writes a successful HTTP response with a binary body.
 func Send200OKBytes(conn net.Conn, body []byte, contentType string) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	header := fmt.Sprintf(
-		"HTTP/1.1 200 OK\r\n"+
-			"Content-Type: %s\r\n"+
-			"Content-Length: %d\r\n"+
-			"Connection: close\r\n"+
-			"\r\n",
-		contentType, len(body),
-	)
-	conn.Write([]byte(header))
-	conn.Write(body)
+	sendResponse(conn, http.StatusOK, "OK", body, contentType)
 }
 
 // 400 Bad Request

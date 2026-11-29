@@ -12,16 +12,16 @@ import (
 )
 
 const (
-	STATUS_INIT        = "init"
-	STATUS_PENDING     = "pending"
-	STATUS_IN_PROGRESS = "in_progress"
-	STATUS_COMPLETED   = "completed"
-	STATUS_FAILED      = "failed"
+	StatusInit       = "init"
+	StatusPending    = "pending"
+	StatusInProgress = "in_progress"
+	StatusCompleted  = "completed"
+	StatusFailed     = "failed"
 
 	taskTimeout = 10 * time.Second
 
-	TASK_TYPE_MAP    = "map"
-	TASK_TYPE_REDUCE = "reduce"
+	TaskTypeMap    = "map"
+	TaskTypeReduce = "reduce"
 )
 
 type MapTask struct {
@@ -72,7 +72,7 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 
 	allMapsCompleted := true
 	for _, task := range c.MapTasksList {
-		if task.Status == STATUS_COMPLETED {
+		if task.Status == StatusCompleted {
 			continue
 		}
 		allMapsCompleted = false
@@ -80,10 +80,10 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 			continue
 		}
 
-		task.Status = STATUS_IN_PROGRESS
+		task.Status = StatusInProgress
 		task.StartTime = now
 		task.Attempts++
-		reply.TaskType = TASK_TYPE_MAP
+		reply.TaskType = TaskTypeMap
 		reply.TaskID = task.ID
 		reply.Filename = task.Filename
 		reply.Attempts = task.Attempts
@@ -95,7 +95,7 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 
 	allReducesCompleted := true
 	for _, task := range c.ReduceTasksList {
-		if task.Status == STATUS_COMPLETED {
+		if task.Status == StatusCompleted {
 			continue
 		}
 		allReducesCompleted = false
@@ -103,10 +103,10 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 			continue
 		}
 
-		task.Status = STATUS_IN_PROGRESS
+		task.Status = StatusInProgress
 		task.StartTime = now
 		task.Attempts++
-		reply.TaskType = TASK_TYPE_REDUCE
+		reply.TaskType = TaskTypeReduce
 		reply.TaskID = task.ID
 		reply.Attempts = task.Attempts
 		return nil
@@ -119,9 +119,9 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 
 func taskAvailable(status string, startedAt, now time.Time) bool {
 	switch status {
-	case STATUS_INIT, STATUS_PENDING, STATUS_FAILED:
+	case StatusInit, StatusPending, StatusFailed:
 		return true
-	case STATUS_IN_PROGRESS:
+	case StatusInProgress:
 		return now.Sub(startedAt) >= taskTimeout
 	default:
 		return false
@@ -163,11 +163,11 @@ func (c *Coordinator) ReportTask(args *ReportTaskArgs, reply *ReportTaskReply) e
 	if attempts != args.Attempts {
 		return nil // A newer attempt owns the task; ignore this late result.
 	}
-	if *status == STATUS_COMPLETED {
+	if *status == StatusCompleted {
 		reply.Accepted = true // Retrying the same completion report is harmless.
 		return nil
 	}
-	if *status != STATUS_IN_PROGRESS {
+	if *status != StatusInProgress {
 		return nil
 	}
 	// Check the full set before publishing any files. Reduce cannot start until
@@ -186,7 +186,7 @@ func (c *Coordinator) ReportTask(args *ReportTaskArgs, reply *ReportTaskReply) e
 			return err
 		}
 	}
-	*status = STATUS_COMPLETED
+	*status = StatusCompleted
 	reply.Accepted = true
 	return nil
 }
@@ -211,12 +211,12 @@ func (c *Coordinator) Done() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, task := range c.MapTasksList {
-		if task.Status != STATUS_COMPLETED {
+		if task.Status != StatusCompleted {
 			return false
 		}
 	}
 	for _, task := range c.ReduceTasksList {
-		if task.Status != STATUS_COMPLETED {
+		if task.Status != StatusCompleted {
 			return false
 		}
 	}
@@ -239,7 +239,7 @@ func MakeCoordinator(files []string, nReduce int) *Coordinator {
 		mapTask := MapTask{
 			ID:       index,
 			Filename: filename,
-			Status:   STATUS_INIT,
+			Status:   StatusInit,
 			InitTime: time.Now(),
 		}
 		c.MapTasksList[mapTask.ID] = &mapTask
@@ -248,7 +248,7 @@ func MakeCoordinator(files []string, nReduce int) *Coordinator {
 	for id := 0; id < nReduce; id++ {
 		c.ReduceTasksList[id] = &ReduceTask{
 			ID:       id,
-			Status:   STATUS_INIT,
+			Status:   StatusInit,
 			InitTime: time.Now(),
 		}
 	}

@@ -30,7 +30,7 @@ type RequestTaskArgs struct {
 }
 
 type RequestTaskReply struct {
-	TaskType string // "map" or "reduce" or "wait" or "exit"
+	TaskType string
 	TaskID   int
 	Filename string // for map tasks
 	NReduce  int    // for map tasks

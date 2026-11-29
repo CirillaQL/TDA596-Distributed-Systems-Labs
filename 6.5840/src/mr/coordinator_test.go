@@ -16,11 +16,11 @@ func schedulingCoordinator(nMap, nReduce int) *Coordinator {
 	}
 	for id := 0; id < nMap; id++ {
 		c.MapTasksList[id] = &MapTask{
-			ID: id, Filename: fmt.Sprintf("input-%d.txt", id), Status: STATUS_INIT,
+			ID: id, Filename: fmt.Sprintf("input-%d.txt", id), Status: StatusInit,
 		}
 	}
 	for id := 0; id < nReduce; id++ {
-		c.ReduceTasksList[id] = &ReduceTask{ID: id, Status: STATUS_INIT}
+		c.ReduceTasksList[id] = &ReduceTask{ID: id, Status: StatusInit}
 	}
 	return c
 }
@@ -71,8 +71,8 @@ func TestRequestTaskConcurrentAssignments(t *testing.T) {
 
 func TestRequestTaskStages(t *testing.T) {
 	c := schedulingCoordinator(2, 2)
-	c.MapTasksList[0].Status = STATUS_COMPLETED
-	c.MapTasksList[1].Status = STATUS_IN_PROGRESS
+	c.MapTasksList[0].Status = StatusCompleted
+	c.MapTasksList[1].Status = StatusInProgress
 	c.MapTasksList[1].StartTime = time.Now()
 	reply := RequestTaskReply{Filename: "stale.txt", Attempts: 99}
 	if err := c.RequestTask(&RequestTaskArgs{}, &reply); err != nil {
@@ -82,7 +82,7 @@ func TestRequestTaskStages(t *testing.T) {
 		t.Fatalf("expected wait with cleared task fields: %+v", reply)
 	}
 
-	c.MapTasksList[1].Status = STATUS_COMPLETED
+	c.MapTasksList[1].Status = StatusCompleted
 	seen := make(map[int]bool)
 	for i := 0; i < 2; i++ {
 		if err := c.RequestTask(&RequestTaskArgs{}, &reply); err != nil {
@@ -98,7 +98,7 @@ func TestRequestTaskStages(t *testing.T) {
 		t.Fatalf("expected wait while Reduces run: %+v", reply)
 	}
 	for _, task := range c.ReduceTasksList {
-		task.Status = STATUS_COMPLETED
+		task.Status = StatusCompleted
 	}
 	c.RequestTask(&RequestTaskArgs{}, &reply)
 	if reply.TaskType != "exit" {
@@ -111,7 +111,7 @@ func TestRequestTaskRetries(t *testing.T) {
 		t.Run(taskType, func(t *testing.T) {
 			c := schedulingCoordinator(1, 1)
 			if taskType == "reduce" {
-				c.MapTasksList[0].Status = STATUS_COMPLETED
+				c.MapTasksList[0].Status = StatusCompleted
 			}
 			reply := RequestTaskReply{}
 			c.RequestTask(&RequestTaskArgs{WorkerID: 1}, &reply)

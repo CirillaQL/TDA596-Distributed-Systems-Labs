@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"io/ioutil"
 	"log"
 	"net/rpc"
 	"os"
@@ -79,7 +78,7 @@ func runMapTask(task RequestTaskReply, mapf func(string, string) []KeyValue) err
 	if task.NReduce <= 0 {
 		return fmt.Errorf("invalid reduce count %d", task.NReduce)
 	}
-	content, err := ioutil.ReadFile(task.Filename)
+	content, err := os.ReadFile(task.Filename)
 	if err != nil {
 		return err
 	}
@@ -152,7 +151,7 @@ func runReduceTask(task RequestTaskReply, reducef func(string, []string) string)
 
 // Write in the same directory so the final rename is atomic.
 func writeTaskOutput(name string, write func(io.Writer) error) error {
-	file, err := ioutil.TempFile(".", "mr-tmp-")
+	file, err := os.CreateTemp(".", "mr-tmp-")
 	if err != nil {
 		return err
 	}

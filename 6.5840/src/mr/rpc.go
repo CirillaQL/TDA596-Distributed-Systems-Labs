@@ -24,13 +24,30 @@ type ExampleReply struct {
 	Y int
 }
 
-// Add your RPC definitions here.
+// TaskAction represents the scheduling directive returned by Coordinator.RequestTask.
+type TaskAction string
+
+const (
+	ActionAssign TaskAction = "assign"
+	ActionWait   TaskAction = "wait"
+	ActionExit   TaskAction = "exit"
+)
+
+// TaskType identifies the kind of MapReduce task to execute or report.
+type TaskType string
+
+const (
+	TaskTypeMap    TaskType = "map"
+	TaskTypeReduce TaskType = "reduce"
+)
+
 type RequestTaskArgs struct {
 	WorkerID int
 }
 
 type RequestTaskReply struct {
-	TaskType string
+	Action   TaskAction
+	TaskType TaskType
 	TaskID   int
 	Filename string // for map tasks
 	NReduce  int    // for map tasks
@@ -39,7 +56,7 @@ type RequestTaskReply struct {
 }
 
 type ReportTaskArgs struct {
-	TaskType string
+	TaskType TaskType
 	TaskID   int
 	Attempts int
 }

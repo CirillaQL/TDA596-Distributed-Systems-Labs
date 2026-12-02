@@ -6,18 +6,33 @@ import "6.5840/mr"
 // without type mismatch panics during plugin.Lookup type assertions.
 type KeyValue = mr.KeyValue
 
+// TaskStatus represents the lifecycle state of a task tracked by Coordinator.
+type TaskStatus string
+
 const (
 	DefaultCoordAddr = "127.0.0.1:1234"
 
-	StatusInit       = "init"
-	StatusInProgress = "in_progress"
-	StatusCompleted  = "completed"
-	StatusFailed     = "failed"
+	StatusInit       TaskStatus = "init"
+	StatusInProgress TaskStatus = "in_progress"
+	StatusCompleted  TaskStatus = "completed"
+	StatusFailed     TaskStatus = "failed"
+)
 
-	TaskTypeMap    = "map"
-	TaskTypeReduce = "reduce"
-	TaskTypeWait   = "wait"
-	TaskTypeExit   = "exit"
+// TaskAction represents the scheduling directive returned by Coordinator.RequestTask.
+type TaskAction string
+
+const (
+	ActionAssign TaskAction = "assign"
+	ActionWait   TaskAction = "wait"
+	ActionExit   TaskAction = "exit"
+)
+
+// TaskType identifies the kind of MapReduce task to execute or report.
+type TaskType string
+
+const (
+	TaskTypeMap    TaskType = "map"
+	TaskTypeReduce TaskType = "reduce"
 )
 
 // MapLocation describes where a Reduce worker can fetch the intermediate output
@@ -34,7 +49,8 @@ type RequestTaskArgs struct {
 }
 
 type RequestTaskReply struct {
-	TaskType     string
+	Action       TaskAction
+	TaskType     TaskType
 	TaskID       int
 	Filename     string        // Logical input name for Map tasks
 	NReduce      int
@@ -46,7 +62,7 @@ type RequestTaskReply struct {
 type ReportTaskArgs struct {
 	WorkerID   string
 	WorkerAddr string
-	TaskType   string
+	TaskType   TaskType
 	TaskID     int
 	Attempts   int
 	Output     []byte // Final mr-out-X bytes sent back to coordinator for Reduce tasks
@@ -75,7 +91,7 @@ type ReportFetchFailedReply struct {
 // straggler mitigation / speculative execution (Lab 2.3).
 type ReportProgressArgs struct {
 	WorkerID string
-	TaskType string
+	TaskType TaskType
 	TaskID   int
 	Attempts int
 	Progress float64 // 0.0 to 1.0

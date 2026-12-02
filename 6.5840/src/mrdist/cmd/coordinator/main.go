@@ -52,6 +52,6 @@ func main() {
 		stats.MapTasks, stats.MapAttempts, stats.MapSpeculative,
 		stats.ReduceTasks, stats.ReduceAttempts, stats.ReduceSpeculative)
 
-	// Keep the RPC endpoint alive briefly so idle/polling workers receive TaskTypeExit cleanly.
+	// Keep the RPC endpoint alive briefly so idle/polling workers receive ActionExit cleanly.
 	time.Sleep(time.Second)
 }

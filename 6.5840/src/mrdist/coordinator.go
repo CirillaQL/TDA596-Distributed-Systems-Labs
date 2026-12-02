@@ -48,7 +48,7 @@ type AttemptState struct {
 type MapTask struct {
 	ID               int                   `json:"id"`
 	Filename         string                `json:"filename"`
-	Status           string                `json:"status"`
+	Status           TaskStatus            `json:"status"`
 	StartTime        time.Time             `json:"start_time"`
 	Attempts         int                   `json:"attempts"`
 	MinValidAttempt  int                   `json:"min_valid_attempt"`
@@ -60,7 +60,7 @@ type MapTask struct {
 
 type ReduceTask struct {
 	ID               int                   `json:"id"`
-	Status           string                `json:"status"`
+	Status           TaskStatus            `json:"status"`
 	StartTime        time.Time             `json:"start_time"`
 	Attempts         int                   `json:"attempts"`
 	MinValidAttempt  int                   `json:"min_valid_attempt"`
@@ -247,9 +247,9 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 	defer c.mu.Unlock()
 
 	*reply = RequestTaskReply{
-		TaskType: TaskTypeWait,
-		NReduce:  c.cfg.NReduce,
-		NMap:     len(c.MapTasks),
+		Action:  ActionWait,
+		NReduce: c.cfg.NReduce,
+		NMap:    len(c.MapTasks),
 	}
 	now := time.Now()
 
@@ -306,11 +306,11 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 		return nil
 	}
 
-	reply.TaskType = TaskTypeExit
+	reply.Action = ActionExit
 	return nil
 }
 
-func (c *Coordinator) isTaskAvailable(status string, startedAt, now time.Time) bool {
+func (c *Coordinator) isTaskAvailable(status TaskStatus, startedAt, now time.Time) bool {
 	switch status {
 	case StatusInit, StatusFailed:
 		return true
@@ -362,6 +362,7 @@ func (c *Coordinator) assignMapTask(
 			task.ID, filepath.Base(task.Filename), task.Attempts, args.WorkerID)
 	}
 
+	reply.Action = ActionAssign
 	reply.TaskType = TaskTypeMap
 	reply.TaskID = task.ID
 	reply.Filename = task.Filename
@@ -419,6 +420,7 @@ func (c *Coordinator) assignReduceTask(
 		})
 	}
 
+	reply.Action = ActionAssign
 	reply.TaskType = TaskTypeReduce
 	reply.TaskID = task.ID
 	reply.Attempts = task.Attempts

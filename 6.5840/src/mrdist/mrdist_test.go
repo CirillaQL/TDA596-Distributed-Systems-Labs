@@ -198,7 +198,7 @@ func TestLostCompletedMapWorkerRecovery(t *testing.T) {
 	// Start w-dead first so it claims Map 0 (sleeping 80ms inside mapf), while
 	// healthy workers w-2 and w-3 start immediately after to claim Maps 1..3
 	// (holding Map 3 on allowLastMap). Once w-dead finishes Map 0, it enters
-	// TaskTypeWait with 0 in-progress tasks; then we crash w-dead and release Map 3.
+	// ActionWait with 0 in-progress tasks; then we crash w-dead and release Map 3.
 	stopW1 := make(chan struct{})
 	allowLastMap := make(chan struct{})
 	var releaseLastOnce sync.Once
@@ -576,5 +576,86 @@ func TestLATEStragglerMitigation(t *testing.T) {
 	}
 	if stats.MapSpeculative < 1 {
 		t.Fatalf("expected at least 1 speculative map execution, got %+v", stats)
+	}
+}
+
+func TestRequestTaskActionAndType(t *testing.T) {
+	base := t.TempDir()
+	files, _ := createSampleInputs(t, base)
+	coord, err := MakeCoordinator(files[:1], CoordinatorConfig{
+		ListenAddr:         "127.0.0.1:0",
+		NReduce:            1,
+		OutputDir:          filepath.Join(base, "out"),
+		DisableSpeculative: true,
+	})
+	if err != nil {
+		t.Fatalf("MakeCoordinator: %v", err)
+	}
+	defer coord.Close()
+
+	// Map assigned
+	reply := RequestTaskReply{}
+	if err := coord.RequestTask(&RequestTaskArgs{WorkerID: "w1", WorkerAddr: "127.0.0.1:1001"}, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Action != ActionAssign || reply.TaskType != TaskTypeMap || reply.TaskID != 0 {
+		t.Fatalf("expected map assignment, got %+v", reply)
+	}
+
+	// Wait while Map is in progress
+	reply = RequestTaskReply{TaskType: TaskTypeMap, Filename: "stale.txt", Attempts: 99}
+	if err := coord.RequestTask(&RequestTaskArgs{WorkerID: "w2", WorkerAddr: "127.0.0.1:1002"}, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Action != ActionWait || reply.TaskType != "" || reply.Filename != "" || reply.Attempts != 0 {
+		t.Fatalf("expected ActionWait with cleared task fields, got %+v", reply)
+	}
+
+	// Complete Map -> Reduce assigned
+	var rep ReportTaskReply
+	if err := coord.ReportTask(&ReportTaskArgs{
+		WorkerID:   "w1",
+		WorkerAddr: "127.0.0.1:1001",
+		TaskType:   TaskTypeMap,
+		TaskID:     0,
+		Attempts:   1,
+	}, &rep); err != nil || !rep.Accepted {
+		t.Fatalf("ReportTask map failed: accepted=%v err=%v", rep.Accepted, err)
+	}
+
+	reply = RequestTaskReply{}
+	if err := coord.RequestTask(&RequestTaskArgs{WorkerID: "w1", WorkerAddr: "127.0.0.1:1001"}, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Action != ActionAssign || reply.TaskType != TaskTypeReduce || reply.TaskID != 0 {
+		t.Fatalf("expected reduce assignment, got %+v", reply)
+	}
+
+	// Wait while Reduce is in progress
+	reply = RequestTaskReply{}
+	if err := coord.RequestTask(&RequestTaskArgs{WorkerID: "w2", WorkerAddr: "127.0.0.1:1002"}, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Action != ActionWait || reply.TaskType != "" {
+		t.Fatalf("expected ActionWait while reduce runs, got %+v", reply)
+	}
+
+	// Complete Reduce -> Exit
+	if err := coord.ReportTask(&ReportTaskArgs{
+		WorkerID: "w1",
+		TaskType: TaskTypeReduce,
+		TaskID:   0,
+		Attempts: 1,
+		Output:   []byte("k 1\n"),
+	}, &rep); err != nil || !rep.Accepted {
+		t.Fatalf("ReportTask reduce failed: accepted=%v err=%v", rep.Accepted, err)
+	}
+
+	reply = RequestTaskReply{}
+	if err := coord.RequestTask(&RequestTaskArgs{WorkerID: "w2", WorkerAddr: "127.0.0.1:1002"}, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.Action != ActionExit || reply.TaskType != "" {
+		t.Fatalf("expected ActionExit after all tasks complete, got %+v", reply)
 	}
 }

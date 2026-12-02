@@ -49,8 +49,11 @@ func TestRequestTaskConcurrentAssignments(t *testing.T) {
 		if reply.NMap != 5 || reply.NReduce != 10 {
 			t.Fatalf("incorrect job dimensions: %+v", reply)
 		}
-		switch reply.TaskType {
-		case "map":
+		switch reply.Action {
+		case ActionAssign:
+			if reply.TaskType != TaskTypeMap {
+				t.Fatalf("task assigned before Map completion: %+v", reply)
+			}
 			if assigned[reply.TaskID] {
 				t.Fatalf("Map %d assigned twice without timeout", reply.TaskID)
 			}
@@ -58,10 +61,13 @@ func TestRequestTaskConcurrentAssignments(t *testing.T) {
 			if reply.Filename != fmt.Sprintf("input-%d.txt", reply.TaskID) || reply.Attempts != 1 {
 				t.Fatalf("incorrect Map assignment: %+v", reply)
 			}
-		case "wait":
+		case ActionWait:
+			if reply.TaskType != "" {
+				t.Fatalf("expected empty TaskType on wait: %+v", reply)
+			}
 			waits++
 		default:
-			t.Fatalf("task assigned before Map completion: %+v", reply)
+			t.Fatalf("unexpected action before Map completion: %+v", reply)
 		}
 	}
 	if len(assigned) != 5 || waits != 15 {
@@ -74,11 +80,11 @@ func TestRequestTaskStages(t *testing.T) {
 	c.MapTasksList[0].Status = StatusCompleted
 	c.MapTasksList[1].Status = StatusInProgress
 	c.MapTasksList[1].StartTime = time.Now()
-	reply := RequestTaskReply{Filename: "stale.txt", Attempts: 99}
+	reply := RequestTaskReply{TaskType: TaskTypeMap, Filename: "stale.txt", Attempts: 99}
 	if err := c.RequestTask(&RequestTaskArgs{}, &reply); err != nil {
 		t.Fatal(err)
 	}
-	if reply.TaskType != "wait" || reply.Filename != "" || reply.Attempts != 0 {
+	if reply.Action != ActionWait || reply.TaskType != "" || reply.Filename != "" || reply.Attempts != 0 {
 		t.Fatalf("expected wait with cleared task fields: %+v", reply)
 	}
 
@@ -88,56 +94,56 @@ func TestRequestTaskStages(t *testing.T) {
 		if err := c.RequestTask(&RequestTaskArgs{}, &reply); err != nil {
 			t.Fatal(err)
 		}
-		if reply.TaskType != "reduce" || seen[reply.TaskID] || reply.Attempts != 1 {
+		if reply.Action != ActionAssign || reply.TaskType != TaskTypeReduce || seen[reply.TaskID] || reply.Attempts != 1 {
 			t.Fatalf("expected distinct Reduce assignment: %+v", reply)
 		}
 		seen[reply.TaskID] = true
 	}
 	c.RequestTask(&RequestTaskArgs{}, &reply)
-	if reply.TaskType != "wait" {
+	if reply.Action != ActionWait || reply.TaskType != "" {
 		t.Fatalf("expected wait while Reduces run: %+v", reply)
 	}
 	for _, task := range c.ReduceTasksList {
 		task.Status = StatusCompleted
 	}
 	c.RequestTask(&RequestTaskArgs{}, &reply)
-	if reply.TaskType != "exit" {
+	if reply.Action != ActionExit || reply.TaskType != "" {
 		t.Fatalf("expected exit after all Reduces complete: %+v", reply)
 	}
 }
 
 func TestRequestTaskRetries(t *testing.T) {
-	for _, taskType := range []string{"map", "reduce"} {
-		t.Run(taskType, func(t *testing.T) {
+	for _, taskType := range []TaskType{TaskTypeMap, TaskTypeReduce} {
+		t.Run(string(taskType), func(t *testing.T) {
 			c := schedulingCoordinator(1, 1)
-			if taskType == "reduce" {
+			if taskType == TaskTypeReduce {
 				c.MapTasksList[0].Status = StatusCompleted
 			}
 			reply := RequestTaskReply{}
 			c.RequestTask(&RequestTaskArgs{WorkerID: 1}, &reply)
 			c.RequestTask(&RequestTaskArgs{WorkerID: 2}, &reply)
-			if reply.TaskType != "wait" {
+			if reply.Action != ActionWait {
 				t.Fatalf("task retried before timeout: %+v", reply)
 			}
-			if taskType == "map" {
+			if taskType == TaskTypeMap {
 				c.MapTasksList[0].StartTime = time.Now().Add(-11 * time.Second)
 			} else {
 				c.ReduceTasksList[0].StartTime = time.Now().Add(-11 * time.Second)
 			}
 			before := time.Now()
 			c.RequestTask(&RequestTaskArgs{WorkerID: 2}, &reply)
-			if reply.TaskType != taskType || reply.TaskID != 0 || reply.Attempts != 2 {
+			if reply.Action != ActionAssign || reply.TaskType != taskType || reply.TaskID != 0 || reply.Attempts != 2 {
 				t.Fatalf("expected retry of timed-out task: %+v", reply)
 			}
 			startedAt := c.MapTasksList[0].StartTime
-			if taskType == "reduce" {
+			if taskType == TaskTypeReduce {
 				startedAt = c.ReduceTasksList[0].StartTime
 			}
 			if startedAt.Before(before) {
 				t.Fatal("retry did not renew task start time")
 			}
 			c.RequestTask(&RequestTaskArgs{WorkerID: 3}, &reply)
-			if reply.TaskType != "wait" {
+			if reply.Action != ActionWait {
 				t.Fatalf("retry immediately assigned again: %+v", reply)
 			}
 		})

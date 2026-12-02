@@ -177,99 +177,105 @@ func Worker(
 			return err
 		}
 
-		switch task.TaskType {
-		case TaskTypeMap:
-			taskStart := time.Now()
-			log.Printf("[worker %s] START map #%d (%s) attempt=%d", workerID, task.TaskID, filepath.Base(task.Filename), task.Attempts)
-			tracker := &progressTracker{}
-			stopProgress := startProgressReporter(cfg, workerID, task, tracker)
-			err := runMapTask(cfg, task, mapf, tracker)
-			stopProgress()
-			if err != nil {
-				if errors.Is(err, ErrWorkerStopped) {
+		switch task.Action {
+		case ActionAssign:
+			switch task.TaskType {
+			case TaskTypeMap:
+				taskStart := time.Now()
+				log.Printf("[worker %s] START map #%d (%s) attempt=%d", workerID, task.TaskID, filepath.Base(task.Filename), task.Attempts)
+				tracker := &progressTracker{}
+				stopProgress := startProgressReporter(cfg, workerID, task, tracker)
+				err := runMapTask(cfg, task, mapf, tracker)
+				stopProgress()
+				if err != nil {
+					if errors.Is(err, ErrWorkerStopped) {
+						return err
+					}
+					log.Printf("[worker %s] map #%d (attempt %d) failed: %v", workerID, task.TaskID, task.Attempts, err)
+					removeLocalMapAttemptFiles(cfg.WorkDir, task.TaskID, task.Attempts, task.NReduce)
+					if !sleepOrStop(cfg.StopCh, defaultWaitSleep) {
+						return ErrWorkerStopped
+					}
+					continue
+				}
+
+				report := ReportTaskArgs{
+					WorkerID:   workerID,
+					WorkerAddr: advertiseAddr,
+					TaskType:   TaskTypeMap,
+					TaskID:     task.TaskID,
+					Attempts:   task.Attempts,
+				}
+				reply := ReportTaskReply{}
+				if err := callRPCWithRetry(cfg, "Coordinator.ReportTask", &report, &reply); err != nil {
+					if errors.Is(err, ErrWorkerStopped) {
+						return err
+					}
+					log.Printf("[worker %s] ReportTask(map #%d) failed after retries: %v", workerID, task.TaskID, err)
 					return err
 				}
-				log.Printf("[worker %s] map #%d (attempt %d) failed: %v", workerID, task.TaskID, task.Attempts, err)
-				removeLocalMapAttemptFiles(cfg.WorkDir, task.TaskID, task.Attempts, task.NReduce)
-				if !sleepOrStop(cfg.StopCh, defaultWaitSleep) {
-					return ErrWorkerStopped
+				if !reply.Accepted {
+					log.Printf("[worker %s] map #%d attempt=%d rejected (stale), cleaning local temp files (dur=%v)",
+						workerID, task.TaskID, task.Attempts, time.Since(taskStart).Round(time.Millisecond))
+					removeLocalMapAttemptFiles(cfg.WorkDir, task.TaskID, task.Attempts, task.NReduce)
+				} else {
+					log.Printf("[worker %s] DONE map #%d attempt=%d (dur=%v)",
+						workerID, task.TaskID, task.Attempts, time.Since(taskStart).Round(time.Millisecond))
 				}
-				continue
-			}
 
-			report := ReportTaskArgs{
-				WorkerID:   workerID,
-				WorkerAddr: advertiseAddr,
-				TaskType:   TaskTypeMap,
-				TaskID:     task.TaskID,
-				Attempts:   task.Attempts,
-			}
-			reply := ReportTaskReply{}
-			if err := callRPCWithRetry(cfg, "Coordinator.ReportTask", &report, &reply); err != nil {
-				if errors.Is(err, ErrWorkerStopped) {
+			case TaskTypeReduce:
+				taskStart := time.Now()
+				log.Printf("[worker %s] START reduce #%d attempt=%d", workerID, task.TaskID, task.Attempts)
+				tracker := &progressTracker{}
+				stopProgress := startProgressReporter(cfg, workerID, task, tracker)
+				output, err := runReduceTask(cfg, workerID, task, reducef, tracker)
+				stopProgress()
+				if err != nil {
+					if errors.Is(err, ErrWorkerStopped) {
+						return err
+					}
+					log.Printf("[worker %s] reduce #%d (attempt %d) failed: %v", workerID, task.TaskID, task.Attempts, err)
+					if !sleepOrStop(cfg.StopCh, defaultWaitSleep) {
+						return ErrWorkerStopped
+					}
+					continue
+				}
+
+				report := ReportTaskArgs{
+					WorkerID:   workerID,
+					WorkerAddr: advertiseAddr,
+					TaskType:   TaskTypeReduce,
+					TaskID:     task.TaskID,
+					Attempts:   task.Attempts,
+					Output:     output,
+				}
+				reply := ReportTaskReply{}
+				if err := callRPCWithRetry(cfg, "Coordinator.ReportTask", &report, &reply); err != nil {
+					if errors.Is(err, ErrWorkerStopped) {
+						return err
+					}
+					log.Printf("[worker %s] ReportTask(reduce #%d) failed after retries: %v", workerID, task.TaskID, err)
 					return err
 				}
-				log.Printf("[worker %s] ReportTask(map #%d) failed after retries: %v", workerID, task.TaskID, err)
-				return err
-			}
-			if !reply.Accepted {
-				log.Printf("[worker %s] map #%d attempt=%d rejected (stale), cleaning local temp files (dur=%v)",
-					workerID, task.TaskID, task.Attempts, time.Since(taskStart).Round(time.Millisecond))
-				removeLocalMapAttemptFiles(cfg.WorkDir, task.TaskID, task.Attempts, task.NReduce)
-			} else {
-				log.Printf("[worker %s] DONE map #%d attempt=%d (dur=%v)",
-					workerID, task.TaskID, task.Attempts, time.Since(taskStart).Round(time.Millisecond))
+				log.Printf("[worker %s] DONE reduce #%d attempt=%d accepted=%v (dur=%v)",
+					workerID, task.TaskID, task.Attempts, reply.Accepted, time.Since(taskStart).Round(time.Millisecond))
+
+			default:
+				return fmt.Errorf("unknown task type %q", task.TaskType)
 			}
 
-		case TaskTypeReduce:
-			taskStart := time.Now()
-			log.Printf("[worker %s] START reduce #%d attempt=%d", workerID, task.TaskID, task.Attempts)
-			tracker := &progressTracker{}
-			stopProgress := startProgressReporter(cfg, workerID, task, tracker)
-			output, err := runReduceTask(cfg, workerID, task, reducef, tracker)
-			stopProgress()
-			if err != nil {
-				if errors.Is(err, ErrWorkerStopped) {
-					return err
-				}
-				log.Printf("[worker %s] reduce #%d (attempt %d) failed: %v", workerID, task.TaskID, task.Attempts, err)
-				if !sleepOrStop(cfg.StopCh, defaultWaitSleep) {
-					return ErrWorkerStopped
-				}
-				continue
-			}
-
-			report := ReportTaskArgs{
-				WorkerID:   workerID,
-				WorkerAddr: advertiseAddr,
-				TaskType:   TaskTypeReduce,
-				TaskID:     task.TaskID,
-				Attempts:   task.Attempts,
-				Output:     output,
-			}
-			reply := ReportTaskReply{}
-			if err := callRPCWithRetry(cfg, "Coordinator.ReportTask", &report, &reply); err != nil {
-				if errors.Is(err, ErrWorkerStopped) {
-					return err
-				}
-				log.Printf("[worker %s] ReportTask(reduce #%d) failed after retries: %v", workerID, task.TaskID, err)
-				return err
-			}
-			log.Printf("[worker %s] DONE reduce #%d attempt=%d accepted=%v (dur=%v)",
-				workerID, task.TaskID, task.Attempts, reply.Accepted, time.Since(taskStart).Round(time.Millisecond))
-
-		case TaskTypeWait:
+		case ActionWait:
 			if !sleepOrStop(cfg.StopCh, defaultWaitSleep) {
 				return ErrWorkerStopped
 			}
 
-		case TaskTypeExit:
+		case ActionExit:
 			log.Printf("[worker %s] received exit, shutting down (total runtime=%v)",
 				workerID, time.Since(workerStart).Round(time.Millisecond))
 			return nil
 
 		default:
-			return fmt.Errorf("unknown task type %q", task.TaskType)
+			return fmt.Errorf("unknown task action %q", task.Action)
 		}
 	}
 }

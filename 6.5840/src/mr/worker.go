@@ -38,18 +38,24 @@ func Worker(mapf func(string, string) []KeyValue,
 		}
 
 		var err error
-		switch task.TaskType {
-		case "map":
-			err = runMapTask(task, mapf)
-		case "reduce":
-			err = runReduceTask(task, reducef)
-		case "wait":
+		switch task.Action {
+		case ActionAssign:
+			switch task.TaskType {
+			case TaskTypeMap:
+				err = runMapTask(task, mapf)
+			case TaskTypeReduce:
+				err = runReduceTask(task, reducef)
+			default:
+				log.Printf("unknown task type %q", task.TaskType)
+				return
+			}
+		case ActionWait:
 			time.Sleep(200 * time.Millisecond)
 			continue
-		case "exit":
+		case ActionExit:
 			return
 		default:
-			log.Printf("unknown task type %q", task.TaskType)
+			log.Printf("unknown task action %q", task.Action)
 			return
 		}
 		if err != nil {
@@ -180,11 +186,11 @@ func reduceAttemptFilename(reduceID, attempt int) string {
 
 func removeAttemptOutputs(task RequestTaskReply) {
 	switch task.TaskType {
-	case "map":
+	case TaskTypeMap:
 		for reduceID := 0; reduceID < task.NReduce; reduceID++ {
 			os.Remove(mapAttemptFilename(task.TaskID, task.Attempts, reduceID))
 		}
-	case "reduce":
+	case TaskTypeReduce:
 		os.Remove(reduceAttemptFilename(task.TaskID, task.Attempts))
 	}
 }

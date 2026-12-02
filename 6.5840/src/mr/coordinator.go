@@ -11,23 +11,23 @@ import (
 	"time"
 )
 
+// TaskStatus represents the lifecycle state of a task tracked by Coordinator.
+type TaskStatus string
+
 const (
-	StatusInit       = "init"
-	StatusPending    = "pending"
-	StatusInProgress = "in_progress"
-	StatusCompleted  = "completed"
-	StatusFailed     = "failed"
+	StatusInit       TaskStatus = "init"
+	StatusPending    TaskStatus = "pending"
+	StatusInProgress TaskStatus = "in_progress"
+	StatusCompleted  TaskStatus = "completed"
+	StatusFailed     TaskStatus = "failed"
 
 	taskTimeout = 10 * time.Second
-
-	TaskTypeMap    = "map"
-	TaskTypeReduce = "reduce"
 )
 
 type MapTask struct {
 	ID        int
 	Filename  string
-	Status    string
+	Status    TaskStatus
 	StartTime time.Time
 	InitTime  time.Time
 	Attempts  int
@@ -35,7 +35,7 @@ type MapTask struct {
 
 type ReduceTask struct {
 	ID        int
-	Status    string
+	Status    TaskStatus
 	StartTime time.Time
 	InitTime  time.Time
 	Attempts  int
@@ -64,9 +64,9 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 	defer c.mu.Unlock()
 
 	*reply = RequestTaskReply{
-		TaskType: "wait",
-		NReduce:  c.NReduce,
-		NMap:     len(c.MapTasksList),
+		Action:  ActionWait,
+		NReduce: c.NReduce,
+		NMap:    len(c.MapTasksList),
 	}
 	now := time.Now()
 
@@ -83,6 +83,7 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 		task.Status = StatusInProgress
 		task.StartTime = now
 		task.Attempts++
+		reply.Action = ActionAssign
 		reply.TaskType = TaskTypeMap
 		reply.TaskID = task.ID
 		reply.Filename = task.Filename
@@ -106,18 +107,19 @@ func (c *Coordinator) RequestTask(args *RequestTaskArgs, reply *RequestTaskReply
 		task.Status = StatusInProgress
 		task.StartTime = now
 		task.Attempts++
+		reply.Action = ActionAssign
 		reply.TaskType = TaskTypeReduce
 		reply.TaskID = task.ID
 		reply.Attempts = task.Attempts
 		return nil
 	}
 	if allReducesCompleted {
-		reply.TaskType = "exit"
+		reply.Action = ActionExit
 	}
 	return nil
 }
 
-func taskAvailable(status string, startedAt, now time.Time) bool {
+func taskAvailable(status TaskStatus, startedAt, now time.Time) bool {
 	switch status {
 	case StatusInit, StatusPending, StatusFailed:
 		return true
@@ -134,11 +136,11 @@ func (c *Coordinator) ReportTask(args *ReportTaskArgs, reply *ReportTaskReply) e
 	defer c.mu.Unlock()
 	*reply = ReportTaskReply{}
 
-	var status *string
+	var status *TaskStatus
 	var attempts int
 	var sources, destinations []string
 	switch args.TaskType {
-	case "map":
+	case TaskTypeMap:
 		task, ok := c.MapTasksList[args.TaskID]
 		if !ok {
 			return fmt.Errorf("unknown Map task %d", args.TaskID)
@@ -148,7 +150,7 @@ func (c *Coordinator) ReportTask(args *ReportTaskArgs, reply *ReportTaskReply) e
 			sources = append(sources, mapAttemptFilename(task.ID, args.Attempts, reduceID))
 			destinations = append(destinations, mapOutputFilename(task.ID, reduceID))
 		}
-	case "reduce":
+	case TaskTypeReduce:
 		task, ok := c.ReduceTasksList[args.TaskID]
 		if !ok {
 			return fmt.Errorf("unknown Reduce task %d", args.TaskID)

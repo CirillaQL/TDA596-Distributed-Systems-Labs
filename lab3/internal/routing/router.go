@@ -12,6 +12,7 @@ import (
 type LookupResult struct {
 	Owner      ring.NodeRef
 	Hops       int
+	Rounds     int
 	LocalSteps int
 }
 

@@ -97,6 +97,7 @@ type TCPTransport struct {
 	receivedCalls atomic.Int64
 	bytesSent     atomic.Int64
 	bytesReceived atomic.Int64
+	simulatedRTT  atomic.Int64
 }
 
 var _ Client = (*TCPTransport)(nil)
@@ -111,10 +112,16 @@ func NewTCPTransport(opts Options) *TCPTransport {
 	if opts.HandlerTimeout <= 0 {
 		opts.HandlerTimeout = DefaultHandlerTimeout
 	}
-	return &TCPTransport{
+	t := &TCPTransport{
 		opts:     opts,
 		handlers: make(map[string]HandlerFunc),
 	}
+	t.simulatedRTT.Store(int64(opts.SimulatedRTT))
+	return t
+}
+
+func (t *TCPTransport) SetSimulatedRTT(d time.Duration) {
+	t.simulatedRTT.Store(int64(d))
 }
 
 func (t *TCPTransport) Register(method string, handler HandlerFunc) {
@@ -202,8 +209,8 @@ func (t *TCPTransport) Call(ctx context.Context, address, method string, req, re
 
 	t.sentCalls.Add(1)
 
-	if t.opts.SimulatedRTT > 0 {
-		timer := time.NewTimer(t.opts.SimulatedRTT)
+	if simRTT := time.Duration(t.simulatedRTT.Load()); simRTT > 0 {
+		timer := time.NewTimer(simRTT)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

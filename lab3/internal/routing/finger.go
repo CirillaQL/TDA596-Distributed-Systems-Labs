@@ -300,7 +300,7 @@ func (r *FingerRouter) findIterative(ctx context.Context, start ring.NodeRef, id
 		if curr.Equal(self) {
 			found, next := r.localStep(id, failed)
 			if found {
-				return LookupResult{Owner: next, Hops: hops}, nil
+				return LookupResult{Owner: next, Hops: hops, Rounds: hops}, nil
 			}
 			history = append(history, curr)
 			curr = next
@@ -324,7 +324,7 @@ func (r *FingerRouter) findIterative(ctx context.Context, start ring.NodeRef, id
 			if start.Equal(self) {
 				found, fallback := r.localStep(id, failed)
 				if found {
-					return LookupResult{Owner: fallback, Hops: hops}, nil
+					return LookupResult{Owner: fallback, Hops: hops, Rounds: hops}, nil
 				}
 				curr = fallback
 				continue
@@ -333,10 +333,10 @@ func (r *FingerRouter) findIterative(ctx context.Context, start ring.NodeRef, id
 		}
 
 		if resp.Found {
-			return LookupResult{Owner: resp.Node.Clone(), Hops: hops}, nil
+			return LookupResult{Owner: resp.Node.Clone(), Hops: hops, Rounds: hops}, nil
 		}
 		if resp.Node.IsZero() || resp.Node.Equal(curr) {
-			return LookupResult{Owner: curr.Clone(), Hops: hops}, nil
+			return LookupResult{Owner: curr.Clone(), Hops: hops, Rounds: hops}, nil
 		}
 		if _, dead := failed[resp.Node.Address]; dead {
 			return LookupResult{}, ErrLookupFailed

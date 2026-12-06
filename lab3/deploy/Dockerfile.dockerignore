@@ -1,0 +1,9 @@
+.git
+.DS_Store
+lab-requirements
+6.5840
+lab1
+*.pdf
+*.html
+lab3/deploy/terraform/.terraform
+lab3/deploy/terraform/*.tfstate*

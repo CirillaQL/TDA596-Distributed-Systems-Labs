@@ -28,18 +28,57 @@ TDA596 / DIT240 Distributed Systems — Lab 3 实现目录。
 - 本项目使用 **Terraform** 管理 AWS 云端基础设施资源（多台 EC2 实例、Security Group、Key Pair 等），配合 Docker 容器实现跨机器部署（适配 AWS Academy Learner Lab 环境）。
 - Terraform 管理入口文件位于 [`deploy/terraform/main.tf`](./deploy/terraform/main.tf)。
 
-## 规划目录结构
+## 快速使用
+
+### 本地 8 节点 Tmux 测试
+```bash
+./lab3/scripts/test_phase1.sh        # 交互式 8 节点演示
+./lab3/scripts/test_phase1.sh auto   # 自动化端到端验收
+./lab3/scripts/test_phase1.sh stop   # 停止并清理
+```
+
+### Phase 3 性能对比基准（Chord vs Kademlia）
+```bash
+go test -v -count=1 ./lab3/bench
+```
+完整实测数据与分析见 [`REPORT.md`](./REPORT.md)。
+
+### Phase 4 云端部署（AWS Academy + Terraform + Docker）
+1. 在 AWS Academy Learner Lab 中获取临时凭证（含 `AWS_SESSION_TOKEN`）写入 `~/.aws/credentials` 或导出为环境变量。
+2. 部署 8 台 EC2（默认上传 `~/.ssh/id_ed25519.pub`，如用 RSA 公钥可加 `-var="ssh_public_key_path=~/.ssh/id_rsa.pub"`）：
+```bash
+terraform -chdir=lab3/deploy/terraform init
+terraform -chdir=lab3/deploy/terraform apply
+```
+3. 等待约 1 分钟让 EC2 `user_data` 完成 Docker 安装与镜像拉取，然后一键打开本地 8 窗格云端 Tmux（默认会自动执行 `terraform apply -refresh-only` 同步最新公网 IP，若 AWS Academy 定时关机重启后直接再次执行即可；传入 `AUTO_REFRESH=0` 可跳过刷新）：
+```bash
+./lab3/scripts/cloud_tmux.sh          # 自动启动 8 节点标准 Chord
+./lab3/scripts/cloud_tmux.sh manual   # 仅预填命令，答辩现场逐个回车启动
+./lab3/scripts/cloud_tmux.sh kademlia # 自动启动 8 节点 Chord-Kademlia
+./lab3/scripts/cloud_tmux.sh stop     # 关闭本地 tmux 会话
+```
+4. 实验结束后释放 AWS 资源：
+```bash
+terraform -chdir=lab3/deploy/terraform destroy
+```
+
+## 目录结构
 
 ```text
 lab3/
 ├── README.md
+├── REPORT.md                   # Phase 3 实验评测数据与分析报告
 ├── cmd/
 │   ├── chord/                  # Phase 1 + Phase 2 入口（标准 Chord + 容错存储）
 │   └── chord-kademlia/         # Phase 3 入口（Chord 所有权 + Kademlia 路由）
-├── internal/                   # 共享核心层与独立路由实现
+├── internal/                   # 共享核心层（cli/ring/storage/transport/routing/node/utils）
 ├── bench/                      # Chord vs Chord-Kademlia 性能对比测试
 ├── deploy/
+│   ├── Dockerfile              # 多架构镜像（内置 chord 与 chord-kademlia）
+│   ├── Dockerfile.dockerignore
 │   └── terraform/
-│       └── main.tf             # AWS 资源 Terraform 管理文件
-└── scripts/                    # Tmux 8 节点演示脚本与运维辅助脚本
+│       └── main.tf             # 8 台 AWS EC2 + Security Group + Key Pair 管理
+└── scripts/
+    ├── test_phase1.sh          # 本地 8 节点 Tmux 测试与演示脚本
+    └── cloud_tmux.sh           # 云端 8 台 EC2 Tmux SSH 联调脚本
 ```

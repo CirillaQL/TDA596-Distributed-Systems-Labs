@@ -5,3 +5,9 @@
 /lab1/http_server.exe
 *.pdf
 *.html
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.pem
+*.key

@@ -45,7 +45,7 @@ mapfile_compat() {
 import json, sys
 nodes = json.load(sys.stdin)["nodes"]["value"]
 for n in nodes:
-    print(f"{n[\"index\"]}|{n[\"public_ip\"]}|{n[\"private_ip\"]}")
+    print(n["index"], n["public_ip"], n["private_ip"], sep="|")
 ' <<<"$TF_JSON"
 }
 
@@ -113,9 +113,9 @@ for ((i = 0; i < ${#NODE_LINES[@]}; i++)); do
 done
 
 echo "Cloud tmux session '$SESSION' ready (${#NODE_LINES[@]} EC2 nodes, mode=$MODE)."
-if [[ -t 1 && -z "${TMUX:-}" ]]; then
+if [[ "${DETACH:-0}" != "1" && -t 0 && -t 1 && -z "${TMUX:-}" ]]; then
   exec tmux attach -t "$SESSION"
-elif [[ -t 1 && -n "${TMUX:-}" ]]; then
+elif [[ "${DETACH:-0}" != "1" && -t 0 && -t 1 && -n "${TMUX:-}" ]]; then
   exec tmux switch-client -t "$SESSION"
 else
   echo "Attach manually with: tmux attach -t $SESSION"

@@ -60,16 +60,18 @@ tmux set-option -t "$SESSION" pane-border-status top >/dev/null
 tmux set-option -t "$SESSION" pane-border-format " #{pane_title} " >/dev/null
 tmux select-layout -t "$SESSION" tiled >/dev/null
 
-# Start node 0 (create ring), then nodes 1..7 (join ring).
+# Start chord-1 (create ring), then chord-2..chord-8 (join ring).
 for ((i = 0; i < NODE_COUNT; i++)); do
+  NODE_NUM=$((i + 1))
+  NODE_NAME="chord-$NODE_NUM"
   PORT=$((BASE_PORT + i))
   PANE="${PANES[$i]}"
-  tmux select-pane -t "$PANE" -T "node-$i (127.0.0.1:$PORT)"
+  tmux select-pane -t "$PANE" -T "$NODE_NAME (127.0.0.1:$PORT)"
 
   if ((i == 0)); then
-    CMD="$BIN_PATH -a 127.0.0.1 -p $PORT --ts $TS_MS --tff $TFF_MS --tcp $TCP_MS -r $R_SUCC"
+    CMD="echo '=== $NODE_NAME (127.0.0.1:$PORT) ===' && $BIN_PATH -a 127.0.0.1 -p $PORT --ts $TS_MS --tff $TFF_MS --tcp $TCP_MS -r $R_SUCC"
   else
-    CMD="$BIN_PATH -a 127.0.0.1 -p $PORT --ja 127.0.0.1 --jp $BASE_PORT --ts $TS_MS --tff $TFF_MS --tcp $TCP_MS -r $R_SUCC"
+    CMD="echo '=== $NODE_NAME (127.0.0.1:$PORT) ===' && $BIN_PATH -a 127.0.0.1 -p $PORT --ja 127.0.0.1 --jp $BASE_PORT --ts $TS_MS --tff $TFF_MS --tcp $TCP_MS -r $R_SUCC"
   fi
 
   tmux send-keys -t "$PANE" "$CMD" C-m
@@ -138,20 +140,16 @@ if [[ "$MODE" == "auto" ]]; then
   exit 0
 fi
 
-# Interactive demo mode: run a quick initial StoreFile + Lookup + PrintState, then attach.
-tmux send-keys -t "${PANES[0]}" "StoreFile $FILES_DIR/Hello.txt" C-m
-sleep 0.6
-tmux send-keys -t "${PANES[4]}" "Lookup Hello.txt" C-m
-tmux send-keys -t "${PANES[0]}" "PrintState" C-m
+# Interactive demo mode: leave all 8 nodes clean and ready for manual commands.
 
 echo "8-node Chord ring is running in tmux session '$SESSION'."
 echo "Sample files available in: $FILES_DIR"
 echo "Tips: click any pane to type commands; Ctrl+C kills a node; Up+Enter restarts it."
 echo "Cleanup: ./lab3/scripts/test_phase1.sh stop"
 
-if [[ -t 1 && -z "${TMUX:-}" ]]; then
+if [[ "${DETACH:-0}" != "1" && -t 0 && -t 1 && -z "${TMUX:-}" ]]; then
   exec tmux attach -t "$SESSION"
-elif [[ -t 1 && -n "${TMUX:-}" ]]; then
+elif [[ "${DETACH:-0}" != "1" && -t 0 && -t 1 && -n "${TMUX:-}" ]]; then
   exec tmux switch-client -t "$SESSION"
 else
   echo "Attach manually with: tmux attach -t $SESSION"

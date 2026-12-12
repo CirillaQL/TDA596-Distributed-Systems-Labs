@@ -242,14 +242,37 @@ func (rf *Raft) readPersist(data []byte) {
 // all info up to and including index. this means the
 // service no longer needs the log through (and including)
 // that index. Raft should now trim its log as much as possible.
+
 func (rf *Raft) Snapshot(index int, snapshot []byte) {
-	// TODO(2D):
-	//   rf.mu.Lock(); defer rf.mu.Unlock()
-	//   if index <= rf.baseIndex() || index > rf.lastApplied { return }
-	//   build a NEW slice starting at index (so the old array can be GC'd),
-	//   with log[0] = {Term: termAt(index), Index: index, Command: nil};
-	//   rf.snapshot = snapshot; rf.persist()
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	if index <= rf.baseIndex() || index > rf.lastApplied {
+		return
+	}
+
+	term := rf.termAt(index)
+
+	newLog := []LogEntry{
+		{Term: term, Index: index, Command: nil},
+	}
+
+	newLog = append(newLog, rf.entriesFrom(index+1)...)
+
+	rf.log = newLog
+	rf.snapshot = snapshot
+
+	rf.persist()
 }
+
+//func (rf *Raft) Snapshot(index int, snapshot []byte) {
+// TODO(2D):
+//   rf.mu.Lock(); defer rf.mu.Unlock()
+//   if index <= rf.baseIndex() || index > rf.lastApplied { return }
+//   build a NEW slice starting at index (so the old array can be GC'd),
+//   with log[0] = {Term: termAt(index), Index: index, Command: nil};
+//   rf.snapshot = snapshot; rf.persist()
+//}
 
 // InstallSnapshot RPC (Figure 13, without offset/chunking).
 type InstallSnapshotArgs struct {
@@ -662,46 +685,63 @@ func (rf *Raft) heartbeater() {
 // applier is the only goroutine that writes to applyCh, so committed entries
 // (and, in 2D, snapshots) are delivered strictly in order. It never holds
 // rf.mu while sending.
+
 func (rf *Raft) applier() {
 	for {
 		rf.mu.Lock()
-		// TODO(2D): also wake up when a pendingSnapshot exists.
+
 		for !rf.killed() && rf.commitIndex <= rf.lastApplied {
 			rf.applyCond.Wait()
 		}
+
 		if rf.killed() {
 			rf.mu.Unlock()
 			return
 		}
 
-		// TODO(2D): if pendingSnapshot != nil, send ApplyMsg{SnapshotValid: true, ...}
-		// first, set lastApplied = max(lastApplied, pendingSnapshotIndex), clear it,
-		// and continue. Also guard lastApplied+1 > baseIndex() below.
+		index := rf.lastApplied + 1
+		e := rf.entryAt(index)
 
-		start, end := rf.lastApplied+1, rf.commitIndex
-		msgs := make([]ApplyMsg, 0, end-start+1)
-		for i := start; i <= end; i++ {
-			e := rf.entryAt(i)
-			msgs = append(msgs, ApplyMsg{
-				CommandValid: true,
-				Command:      e.Command,
-				CommandIndex: e.Index,
-			})
-		}
+		rf.lastApplied = index
+
 		rf.mu.Unlock()
 
-		for _, m := range msgs {
-			rf.applyCh <- m
+		rf.applyCh <- ApplyMsg{
+			CommandValid: true,
+			Command:      e.Command,
+			CommandIndex: e.Index,
 		}
-
-		rf.mu.Lock()
-		// max(): in 2D a snapshot may have moved lastApplied forward meanwhile.
-		if end > rf.lastApplied {
-			rf.lastApplied = end
-		}
-		rf.mu.Unlock()
 	}
 }
+
+// 		// TODO(2D): if pendingSnapshot != nil, send ApplyMsg{SnapshotValid: true, ...}
+// 		// first, set lastApplied = max(lastApplied, pendingSnapshotIndex), clear it,
+// 		// and continue. Also guard lastApplied+1 > baseIndex() below.
+
+// 		start, end := rf.lastApplied+1, rf.commitIndex
+// 		msgs := make([]ApplyMsg, 0, end-start+1)
+// 		for i := start; i <= end; i++ {
+// 			e := rf.entryAt(i)
+// 			msgs = append(msgs, ApplyMsg{
+// 				CommandValid: true,
+// 				Command:      e.Command,
+// 				CommandIndex: e.Index,
+// 			})
+// 		}
+// 		rf.mu.Unlock()
+
+// 		for _, m := range msgs {
+// 			rf.applyCh <- m
+// 		}
+
+// 		rf.mu.Lock()
+// 		// max(): in 2D a snapshot may have moved lastApplied forward meanwhile.
+// 		if end > rf.lastApplied {
+// 			rf.lastApplied = end
+// 		}
+// 		rf.mu.Unlock()
+// 	}
+// }
 
 // the service or tester wants to create a Raft server. the ports
 // of all the Raft servers (including this one) are in peers[]. this

@@ -29,13 +29,13 @@ package raft
 //
 
 import (
-	//	"bytes"
+	"bytes"
 	"math/rand"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	//	"6.5840/labgob"
+	"6.5840/labgob"
 	"6.5840/labrpc"
 )
 
@@ -198,47 +198,40 @@ func (rf *Raft) GetState() (int, bool) {
 // Persistence (2C)
 // ---------------------------------------------------------------------------
 
-// save Raft's persistent state to stable storage,
-// where it can later be retrieved after a crash and restart.
-// see paper's Figure 2 for a description of what should be persistent.
-// before you've implemented snapshots, you should pass nil as the
-// second argument to persister.Save().
-// after you've implemented snapshots, pass the current snapshot
-// (or nil if there's not yet a snapshot).
-//
-// Must be called with rf.mu held. Already invoked at every point where
-// currentTerm, votedFor or log change.
 func (rf *Raft) persist() {
-	// TODO(2C): encode currentTerm, votedFor and log with labgob, then
-	//   rf.persister.Save(raftstate, rf.snapshot)
-	// (log[0] carries lastIncludedIndex/Term, so 2D needs no extra fields.)
-	// Example:
-	// w := new(bytes.Buffer)
-	// e := labgob.NewEncoder(w)
-	// e.Encode(rf.currentTerm)
-	// e.Encode(rf.votedFor)
-	// e.Encode(rf.log)
-	// rf.persister.Save(w.Bytes(), rf.snapshot)
+	w := new(bytes.Buffer)
+	e := labgob.NewEncoder(w)
+
+	if e.Encode(rf.currentTerm) != nil ||
+		e.Encode(rf.votedFor) != nil ||
+		e.Encode(rf.log) != nil {
+		panic("failed to encode Raft state")
+	}
+
+	rf.persister.Save(w.Bytes(), rf.snapshot)
 }
 
-// restore previously persisted state.
 func (rf *Raft) readPersist(data []byte) {
-	if data == nil || len(data) < 1 { // bootstrap without any state?
+	if len(data) == 0 {
 		return
 	}
-	// TODO(2C): decode currentTerm, votedFor and log (in the same order as
-	// persist()) and assign them to rf on success.
-	// Example:
-	// r := bytes.NewBuffer(data)
-	// d := labgob.NewDecoder(r)
-	// var currentTerm, votedFor int
-	// var log []LogEntry
-	// if d.Decode(&currentTerm) != nil || d.Decode(&votedFor) != nil ||
-	//    d.Decode(&log) != nil {
-	//   panic / log error
-	// } else {
-	//   rf.currentTerm, rf.votedFor, rf.log = currentTerm, votedFor, log
-	// }
+
+	r := bytes.NewBuffer(data)
+	d := labgob.NewDecoder(r)
+
+	var currentTerm int
+	var votedFor int
+	var log []LogEntry
+
+	if d.Decode(&currentTerm) != nil ||
+		d.Decode(&votedFor) != nil ||
+		d.Decode(&log) != nil {
+		panic("failed to decode Raft state")
+	}
+
+	rf.currentTerm = currentTerm
+	rf.votedFor = votedFor
+	rf.log = log
 }
 
 // ---------------------------------------------------------------------------

@@ -115,7 +115,8 @@ type Raft struct {
 	applyCond        *sync.Cond // signalled when commitIndex advances (or a snapshot is pending in 2D)
 
 	// 2D: latest snapshot bytes; passed to persister.Save() together with raftstate.
-	snapshot []byte
+	snapshot        []byte
+	pendingSnapshot *ApplyMsg
 	// TODO(2D): pending snapshot received through InstallSnapshot, to be
 	// delivered by the applier, e.g.
 	//   pendingSnapshot      []byte
@@ -288,29 +289,95 @@ type InstallSnapshotReply struct {
 }
 
 func (rf *Raft) InstallSnapshot(args *InstallSnapshotArgs, reply *InstallSnapshotReply) {
-	// TODO(2D):
-	//   - reply false-ish (just Term) if args.Term < currentTerm;
-	//     otherwise becomeFollower(args.Term) and resetElectionTimer();
-	//   - ignore if args.LastIncludedIndex <= commitIndex (never go backwards);
-	//   - keep the log suffix after LastIncludedIndex if it matches, else
-	//     discard the whole log; set log[0] to the new boundary;
-	//   - rf.snapshot = args.Data; rf.persist();
-	//   - commitIndex = max(commitIndex, LastIncludedIndex);
-	//   - stash it as pendingSnapshot and applyCond.Signal() so the applier
-	//     delivers it in order.
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
+
 	reply.Term = rf.currentTerm
+
+	if args.Term < rf.currentTerm {
+		return
+	}
+
+	rf.becomeFollower(args.Term)
+	rf.resetElectionTimer()
+	reply.Term = rf.currentTerm
+
+	index := args.LastIncludedIndex
+	term := args.LastIncludedTerm
+
+	if index <= rf.commitIndex {
+		return
+	}
+
+	newLog := []LogEntry{
+		{Term: term, Index: index, Command: nil},
+	}
+
+	if index >= rf.baseIndex() &&
+		index <= rf.lastLogIndex() &&
+		rf.termAt(index) == term {
+
+		newLog = append(newLog, rf.entriesFrom(index+1)...)
+	}
+
+	rf.log = newLog
+	rf.snapshot = append([]byte(nil), args.Data...)
+	rf.commitIndex = index
+
+	rf.persist()
+
+	rf.pendingSnapshot = &ApplyMsg{
+		SnapshotValid: true,
+		Snapshot:      rf.snapshot,
+		SnapshotIndex: index,
+		SnapshotTerm:  term,
+	}
+
+	rf.applyCond.Signal()
 }
 
 // sendInstallSnapshotTo is used by the leader when nextIndex[peer] <= baseIndex().
 // Called with rf.mu held; must not block.
+
 func (rf *Raft) sendInstallSnapshotTo(peer int) {
-	// TODO(2D): build InstallSnapshotArgs from log[0] and rf.snapshot, then in
-	// a goroutine (lock released) call "Raft.InstallSnapshot"; on reply, check
-	// reply.Term (step down), re-check state/term, and set
-	//   matchIndex[peer] = max(matchIndex[peer], LastIncludedIndex)
-	//   nextIndex[peer]  = matchIndex[peer] + 1
+	args := InstallSnapshotArgs{
+		Term:              rf.currentTerm,
+		LeaderId:          rf.me,
+		LastIncludedIndex: rf.baseIndex(),
+		LastIncludedTerm:  rf.termAt(rf.baseIndex()),
+		Data:              rf.snapshot,
+	}
+
+	go func() {
+		var reply InstallSnapshotReply
+
+		ok := rf.peers[peer].Call(
+			"Raft.InstallSnapshot", &args, &reply)
+
+		if !ok {
+			return
+		}
+
+		rf.mu.Lock()
+		defer rf.mu.Unlock()
+
+		if reply.Term > rf.currentTerm {
+			rf.becomeFollower(reply.Term)
+			return
+		}
+
+		if rf.state != Leader || rf.currentTerm != args.Term {
+			return
+		}
+
+		if args.LastIncludedIndex > rf.matchIndex[peer] {
+			rf.matchIndex[peer] = args.LastIncludedIndex
+		}
+
+		if rf.matchIndex[peer]+1 > rf.nextIndex[peer] {
+			rf.nextIndex[peer] = rf.matchIndex[peer] + 1
+		}
+	}()
 }
 
 // ---------------------------------------------------------------------------
@@ -444,14 +511,25 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	reply.Term = rf.currentTerm
 
 	// 1. Consistency check on PrevLogIndex/PrevLogTerm.
+
 	if args.PrevLogIndex < rf.baseIndex() {
-		// TODO(2D): the prefix up to baseIndex() is already covered by our
-		// snapshot. Drop entries with Index <= baseIndex() from args.Entries
-		// and continue as if PrevLogIndex == baseIndex(). Never reached
-		// before 2D since baseIndex() == 0.
-		reply.XLen = rf.baseIndex() + 1
-		return
+		skip := rf.baseIndex() - args.PrevLogIndex
+
+		if skip > len(args.Entries) {
+			reply.XLen = rf.baseIndex() + 1
+			return
+		}
+
+		if args.Entries[skip-1].Term != rf.termAt(rf.baseIndex()) {
+			reply.XLen = rf.baseIndex() + 1
+			return
+		}
+
+		args.Entries = args.Entries[skip:]
+		args.PrevLogIndex = rf.baseIndex()
+		args.PrevLogTerm = rf.termAt(rf.baseIndex())
 	}
+
 	if args.PrevLogIndex > rf.lastLogIndex() {
 		reply.XLen = rf.lastLogIndex() + 1
 		return
@@ -482,11 +560,16 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	// 3. Advance commitIndex, bounded by the last entry this RPC vouched for.
 	if args.LeaderCommit > rf.commitIndex {
 		lastNew := args.PrevLogIndex + len(args.Entries)
-		rf.commitIndex = args.LeaderCommit
-		if lastNew < rf.commitIndex {
-			rf.commitIndex = lastNew
+		target := args.LeaderCommit
+
+		if lastNew < target {
+			target = lastNew
 		}
-		rf.applyCond.Signal()
+
+		if target > rf.commitIndex {
+			rf.commitIndex = target
+			rf.applyCond.Signal()
+		}
 	}
 	reply.Success = true
 }
@@ -690,13 +773,26 @@ func (rf *Raft) applier() {
 	for {
 		rf.mu.Lock()
 
-		for !rf.killed() && rf.commitIndex <= rf.lastApplied {
+		for !rf.killed() &&
+			rf.pendingSnapshot == nil &&
+			rf.commitIndex <= rf.lastApplied {
+
 			rf.applyCond.Wait()
 		}
 
 		if rf.killed() {
 			rf.mu.Unlock()
 			return
+		}
+
+		if rf.pendingSnapshot != nil {
+			msg := *rf.pendingSnapshot
+			rf.pendingSnapshot = nil
+			rf.lastApplied = msg.SnapshotIndex
+
+			rf.mu.Unlock()
+			rf.applyCh <- msg
+			continue
 		}
 
 		index := rf.lastApplied + 1
@@ -770,6 +866,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// initialize from state persisted before a crash
 	rf.readPersist(persister.ReadRaftState())
+	rf.snapshot = persister.ReadSnapshot() //2D
 
 	// TODO(2D): rf.snapshot = persister.ReadSnapshot(); entries up to
 	// baseIndex() are in the snapshot, so start applying after it.

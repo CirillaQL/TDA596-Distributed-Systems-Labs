@@ -117,11 +117,6 @@ type Raft struct {
 	// 2D: latest snapshot bytes; passed to persister.Save() together with raftstate.
 	snapshot        []byte
 	pendingSnapshot *ApplyMsg
-	// TODO(2D): pending snapshot received through InstallSnapshot, to be
-	// delivered by the applier, e.g.
-	//   pendingSnapshot      []byte
-	//   pendingSnapshotTerm  int
-	//   pendingSnapshotIndex int
 }
 
 // ---------------------------------------------------------------------------
@@ -265,15 +260,6 @@ func (rf *Raft) Snapshot(index int, snapshot []byte) {
 
 	rf.persist()
 }
-
-//func (rf *Raft) Snapshot(index int, snapshot []byte) {
-// TODO(2D):
-//   rf.mu.Lock(); defer rf.mu.Unlock()
-//   if index <= rf.baseIndex() || index > rf.lastApplied { return }
-//   build a NEW slice starting at index (so the old array can be GC'd),
-//   with log[0] = {Term: termAt(index), Index: index, Command: nil};
-//   rf.snapshot = snapshot; rf.persist()
-//}
 
 // InstallSnapshot RPC (Figure 13, without offset/chunking).
 type InstallSnapshotArgs struct {
@@ -810,35 +796,6 @@ func (rf *Raft) applier() {
 	}
 }
 
-// 		// TODO(2D): if pendingSnapshot != nil, send ApplyMsg{SnapshotValid: true, ...}
-// 		// first, set lastApplied = max(lastApplied, pendingSnapshotIndex), clear it,
-// 		// and continue. Also guard lastApplied+1 > baseIndex() below.
-
-// 		start, end := rf.lastApplied+1, rf.commitIndex
-// 		msgs := make([]ApplyMsg, 0, end-start+1)
-// 		for i := start; i <= end; i++ {
-// 			e := rf.entryAt(i)
-// 			msgs = append(msgs, ApplyMsg{
-// 				CommandValid: true,
-// 				Command:      e.Command,
-// 				CommandIndex: e.Index,
-// 			})
-// 		}
-// 		rf.mu.Unlock()
-
-// 		for _, m := range msgs {
-// 			rf.applyCh <- m
-// 		}
-
-// 		rf.mu.Lock()
-// 		// max(): in 2D a snapshot may have moved lastApplied forward meanwhile.
-// 		if end > rf.lastApplied {
-// 			rf.lastApplied = end
-// 		}
-// 		rf.mu.Unlock()
-// 	}
-// }
-
 // the service or tester wants to create a Raft server. the ports
 // of all the Raft servers (including this one) are in peers[]. this
 // server's port is peers[me]. all the servers' peers[] arrays
@@ -868,8 +825,6 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.readPersist(persister.ReadRaftState())
 	rf.snapshot = persister.ReadSnapshot() //2D
 
-	// TODO(2D): rf.snapshot = persister.ReadSnapshot(); entries up to
-	// baseIndex() are in the snapshot, so start applying after it.
 	rf.commitIndex = rf.baseIndex()
 	rf.lastApplied = rf.baseIndex()
 
